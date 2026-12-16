@@ -1,0 +1,24 @@
+# Local Python environments and secrets
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Python and notebook caches
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.cache/
+
+# Research data and saved models
+/data/
+/artifacts/
+/weights/
+*.pt
+*.pth
+*.safetensors
+
+# Run logs
+/logs/
+*.log
