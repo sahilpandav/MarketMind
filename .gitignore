@@ -22,3 +22,9 @@ __pycache__/
 # Run logs
 /logs/
 *.log
+
+# Local project instructions
+/AGENTS.md
+
+# Local research notes
+/RESEARCH.md
