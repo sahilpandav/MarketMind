@@ -6,6 +6,7 @@ import hashlib
 import json
 import zlib
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -56,8 +57,12 @@ def rejection_reasons(row: dict[str, str]) -> list[str]:
     return reasons
 
 
-def check_day(day: date, expected: dict) -> dict:
-    """Audit one verified archive. Never sort, join dates or overwrite quotes."""
+def check_day(
+    day: date,
+    expected: dict,
+    on_quote: Callable[[int, dict[str, str] | None], None] | None = None,
+) -> dict:
+    """Audit one archive and optionally forward unique quotes, using None for breaks."""
     path = RAW / f"{day}.csv.gz"
     with path.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != expected["sha256"]:
@@ -104,6 +109,8 @@ def check_day(day: date, expected: dict) -> dict:
             seen.add(key)
 
             problems = rejection_reasons(row)
+            if on_quote is not None:
+                on_quote(current, None if problems else row)
             if problems:
                 rejected += 1
                 reasons.update(problems)
