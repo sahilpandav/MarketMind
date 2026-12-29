@@ -1,7 +1,7 @@
 """Fit constant rules, class weights and input scaling on the pilot training dates."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -16,30 +16,34 @@ INPUTS = ("snapshot", "flat")
 TRAIN_DAYS = split_days()["train"]
 
 
-def load_training() -> dict[str, np.ndarray]:
+def load_day(day: date, partition: str) -> dict[str, np.ndarray]:
     """Keep one chronological row order for both models and the two rules."""
-    parts = {key: [] for key in ("time_us", "label", *INPUTS)}
-    for day in TRAIN_DAYS:
-        with np.load(EXAMPLES / "train" / f"{day}.npz", allow_pickle=False) as archive:
-            for key in parts:
-                parts[key].append(archive[key])
+    if day not in split_days()[partition]:
+        raise ValueError(f"{day} is outside {partition}")
+    with np.load(EXAMPLES / partition / f"{day}.npz", allow_pickle=False) as archive:
+        rows = {key: archive[key] for key in ("time_us", "label", *INPUTS)}
 
-        times, labels = parts["time_us"][-1], parts["label"][-1]
-        snapshot, flat = parts["snapshot"][-1], parts["flat"][-1]
-        n = times.size
-        start = int(datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp()) * SECOND
-        if not n or times.shape != (n,) or np.any(np.diff(times) <= 0):
-            raise ValueError(f"Missing or unordered training times on {day}")
-        if times[0] < start + (HISTORY - 1) * SECOND or times[-1] >= start + DAY - SECOND:
-            raise ValueError(f"Training window outside {day}")
-        if labels.shape != (n,) or not np.isin(labels, range(len(LABELS))).all():
-            raise ValueError(f"Invalid labels on {day}")
-        if snapshot.shape != (n, 3) or flat.shape != (n, 23):
-            raise ValueError(f"Unexpected input dimensions on {day}")
-        # The sixth feature triple is the snapshot at prediction time.
-        if not np.array_equal(snapshot, flat[:, 15:18]) or not np.isfinite(flat).all():
-            raise ValueError(f"Misaligned or nonfinite inputs on {day}")
-    return {key: np.concatenate(days) for key, days in parts.items()}
+    times, labels = rows["time_us"], rows["label"]
+    snapshot, flat = rows["snapshot"], rows["flat"]
+    n = times.size
+    start = int(datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp()) * SECOND
+    if not n or times.shape != (n,) or np.any(np.diff(times) <= 0) or np.any(times % SECOND):
+        raise ValueError(f"Missing, unordered or off-grid times on {day}")
+    if times[0] < start + (HISTORY - 1) * SECOND or times[-1] >= start + DAY - SECOND:
+        raise ValueError(f"Window outside {day}")
+    if labels.shape != (n,) or not np.isin(labels, range(len(LABELS))).all():
+        raise ValueError(f"Invalid labels on {day}")
+    if snapshot.shape != (n, 3) or flat.shape != (n, 23):
+        raise ValueError(f"Unexpected input dimensions on {day}")
+    # The sixth feature triple is the snapshot at prediction time.
+    if not np.array_equal(snapshot, flat[:, 15:18]) or not np.isfinite(flat).all():
+        raise ValueError(f"Misaligned or nonfinite inputs on {day}")
+    return rows
+
+
+def load_training() -> dict[str, np.ndarray]:
+    days = [load_day(day, "train") for day in TRAIN_DAYS]
+    return {key: np.concatenate([day[key] for day in days]) for key in days[0]}
 
 
 def fit_scaling(values: np.ndarray) -> dict:
