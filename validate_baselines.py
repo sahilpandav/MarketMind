@@ -71,19 +71,23 @@ def metrics(actual: np.ndarray, predicted: np.ndarray) -> dict:
     }
 
 
-def compare(actual: np.ndarray, predictions: dict) -> dict:
+def compare(actual: np.ndarray, predictions: dict, pair: tuple[str, str] = ("snapshot", "flat")) -> dict:
+    """Score all methods and count paired outcomes for the two specified methods."""
     results = {name: metrics(actual, values) for name, values in predictions.items()}
-    snapshot = predictions["snapshot"] == actual
-    history = predictions["flat"] == actual
+    first, second = pair
+    left = predictions[first] == actual
+    right = predictions[second] == actual
+    # Keep the original pilot report's name for the flat history model.
+    a, b = ("snapshot", "history") if pair == ("snapshot", "flat") else pair
     return {
         "rows": actual.size,
         "methods": results,
-        "history_minus_snapshot_macro_f1": results["flat"]["macro_f1"] - results["snapshot"]["macro_f1"],
+        f"{b}_minus_{a}_macro_f1": results[second]["macro_f1"] - results[first]["macro_f1"],
         "paired_counts": {
-            "both_correct": int((snapshot & history).sum()),
-            "snapshot_only_correct": int((snapshot & ~history).sum()),
-            "history_only_correct": int((~snapshot & history).sum()),
-            "both_wrong": int((~snapshot & ~history).sum()),
+            "both_correct": int((left & right).sum()),
+            f"{a}_only_correct": int((left & ~right).sum()),
+            f"{b}_only_correct": int((~left & right).sum()),
+            "both_wrong": int((~left & ~right).sum()),
         },
     }
 

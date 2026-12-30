@@ -48,7 +48,7 @@ def evaluate(model: nn.Module, dataset: TensorDataset) -> tuple[dict, np.ndarray
     inputs, targets = dataset.tensors
     logits = torch.cat([model(batch.to(DEVICE)).cpu() for batch in inputs.split(8192)])
     if not torch.isfinite(logits).all():
-        raise FloatingPointError("Nonfinite MLP scores")
+        raise FloatingPointError("Nonfinite classifier scores")
     calls = logits.argmax(dim=1).numpy()
     scores = metrics(targets.numpy(), calls)
     return {
@@ -58,11 +58,12 @@ def evaluate(model: nn.Module, dataset: TensorDataset) -> tuple[dict, np.ndarray
     }, calls
 
 
-def fit_view(view: str, train: TensorDataset, validation: TensorDataset, weights: torch.Tensor):
+def fit_view(name: str, classifier: type[nn.Module], train: TensorDataset,
+             validation: TensorDataset, weights: torch.Tensor):
     torch.manual_seed(SEED)
     # A separate generator gives both models the same row order despite different widths.
     sampler = torch.Generator().manual_seed(SEED)
-    model = DirectionMLP(train.tensors[0].size(1)).to(DEVICE)
+    model = classifier(train.tensors[0].size(-1)).to(DEVICE)
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
     curve = []
     for epoch in range(1, EPOCHS + 1):
@@ -73,14 +74,16 @@ def fit_view(view: str, train: TensorDataset, validation: TensorDataset, weights
         train_scores, _ = evaluate(model, train)
         val_scores, calls = evaluate(model, validation)
         curve.append({"epoch": epoch, "train": train_scores, "validation": val_scores})
-        print(f"{view} epoch {epoch}: train F1 {train_scores['macro_f1']:.6f}, "
+        print(f"{name} epoch {epoch}: train F1 {train_scores['macro_f1']:.6f}, "
               f"validation F1 {val_scores['macro_f1']:.6f}", flush=True)
 
     # Always compare the final epoch, even if an earlier validation score was higher.
     return {"parameters": sum(p.numel() for p in model.parameters()), "curve": curve}, calls
 
 
-def main() -> None:
+def train_pair(methods: dict[str, tuple[str, type[nn.Module]]]) -> dict:
+    """Train two classifiers using the same rows and compare the second to the first."""
+    first, second = methods
     torch.set_num_threads(1)
     train, prep = training_data()
     expected = [prep["rows"] / (len(LABELS) * count) for count in prep["counts"]]
@@ -92,33 +95,39 @@ def main() -> None:
     days = {day.isoformat(): load_day(day, "validation") for day in split_days()["validation"]}
     validation = {key: np.concatenate([rows[key] for rows in days.values()]) for key in train}
     models, predictions = {}, {}
-    for view in INPUTS:
-        models[view], predictions[view] = fit_view(
-            view, make_dataset(train, view, prep), make_dataset(validation, view, prep), weights
+    for name, (view, classifier) in methods.items():
+        models[name], predictions[name] = fit_view(
+            name, classifier, make_dataset(train, view, prep), make_dataset(validation, view, prep), weights
         )
 
     daily = {}
     start = 0
     for day, rows in days.items():
         end = start + len(rows["label"])
-        daily[day] = compare(rows["label"], {k: v[start:end] for k, v in predictions.items()})
+        calls = {k: v[start:end] for k, v in predictions.items()}
+        daily[day] = compare(rows["label"], calls, (first, second))
         start = end
-    pooled = compare(validation["label"], predictions)
-    report = {
+    pooled = compare(validation["label"], predictions, (first, second))
+    return {
         "partition": "validation", "label_order": LABELS, "training_days": prep["training_days"],
         "training_rows": len(train["label"]), "class_weights": prep["class_weights"],
         "settings": {
-            "torch": torch.__version__, "device": str(DEVICE), "seed": SEED, "hidden": HIDDEN,
+            "torch": torch.__version__, "device": str(DEVICE), "seed": SEED,
             "activation": "ReLU", "optimizer": "Adam", "learning_rate": LEARNING_RATE,
             "batch_size": BATCH_SIZE, "epochs": EPOCHS, "comparison_epoch": EPOCHS,
             "shuffle_training_rows": True, "curve_loss": "unweighted cross-entropy",
         },
         "models": models, "daily": daily, "pooled": pooled,
     }
+
+
+def main() -> None:
+    report = train_pair({view: (view, DirectionMLP) for view in INPUTS})
+    report["settings"]["hidden"] = HIDDEN
     RESULTS.mkdir(parents=True, exist_ok=True)
     text = json.dumps(report, indent=2, allow_nan=False)
     (RESULTS / "validation.json").write_text(text + "\n", encoding="utf-8")
-    for name, scores in {**daily, "pooled": pooled}.items():
+    for name, scores in {**report["daily"], "pooled": report["pooled"]}.items():
         print(f"{name}: history minus snapshot F1 {scores['history_minus_snapshot_macro_f1']:+.6f}")
 
 
