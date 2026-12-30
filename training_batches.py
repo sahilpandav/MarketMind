@@ -1,4 +1,4 @@
-"""Load the pilot training examples as chronological PyTorch batches."""
+"""Build aligned PyTorch datasets using the pilot's training statistics."""
 
 import json
 
@@ -18,11 +18,8 @@ def as_sequence(flat: torch.Tensor) -> torch.Tensor:
     return torch.cat((triples, offsets.unsqueeze(-1)), dim=-1)
 
 
-def training_loader(view: str, batch_size: int = 256) -> DataLoader:
-    """Pair one input representation with the same class IDs on every pass."""
-    if view not in (*INPUTS, "sequence"):
-        raise ValueError(f"Unknown input view: {view}")
-
+def training_data() -> tuple[dict, dict]:
+    """Read the training dates once for all input views."""
     rows = load_training()
     prep = json.loads((OUTPUT / "preparation.json").read_text(encoding="utf-8"))
     labels = rows["label"]
@@ -33,7 +30,13 @@ def training_loader(view: str, batch_size: int = 256) -> DataLoader:
         or prep["counts"] != np.bincount(labels, minlength=len(LABELS)).tolist()
     ):
         raise ValueError("Training dates or labels differ from preparation.json")
+    return rows, prep
 
+
+def make_dataset(rows: dict, view: str, prep: dict) -> TensorDataset:
+    """Apply the supplied training scaling without fitting on the supplied rows."""
+    if view not in (*INPUTS, "sequence"):
+        raise ValueError(f"Unknown input view: {view}")
     key = "flat" if view == "sequence" else view
     scaled = standardize(rows[key], prep["scaling"][key])
     inputs = torch.from_numpy(scaled.astype(np.float32))
@@ -41,8 +44,14 @@ def training_loader(view: str, batch_size: int = 256) -> DataLoader:
         raise ValueError(f"Nonfinite scaled inputs for {view}")
     if view == "sequence":
         inputs = as_sequence(inputs)
-    targets = torch.from_numpy(labels.astype(np.int64))
-    dataset = TensorDataset(inputs, targets)
+    targets = torch.from_numpy(rows["label"].astype(np.int64))
+    return TensorDataset(inputs, targets)
+
+
+def training_loader(view: str, batch_size: int = 256) -> DataLoader:
+    """Pair one input representation with the same class IDs on every pass."""
+    rows, prep = training_data()
+    dataset = make_dataset(rows, view, prep)
     return DataLoader(dataset, batch_size=batch_size, shuffle=False, drop_last=False)
 
 

@@ -2,10 +2,10 @@
 
 import json
 import math
+from collections.abc import Iterable
 
 import torch
 from torch import nn
-from torch.utils.data import DataLoader
 
 from build_examples import LABELS
 from prepare_baselines import INPUTS, OUTPUT
@@ -14,7 +14,7 @@ from training_batches import training_loader
 
 def run_epoch(
     model: nn.Module,
-    loader: DataLoader,
+    loader: Iterable[tuple[torch.Tensor, torch.Tensor]],
     class_weights: torch.Tensor,
     device: torch.device,
     optimizer: torch.optim.Optimizer | None = None,
